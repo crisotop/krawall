@@ -1,0 +1,55 @@
+name: Build Krawall (macOS)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      ART: build/Krawall_artefacts/Release
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 3
+
+      - name: Ad-hoc sign & package
+        run: |
+          codesign --force --deep --sign - "$ART/AU/Krawall.component"
+          codesign --force --deep --sign - "$ART/VST3/Krawall.vst3"
+          mkdir -p dist
+          ditto -c -k --keepParent "$ART/AU/Krawall.component" dist/Krawall-AU.zip
+          ditto -c -k --keepParent "$ART/VST3/Krawall.vst3"   dist/Krawall-VST3.zip
+          lipo -info "$ART/AU/Krawall.component/Contents/MacOS/Krawall"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Krawall-macOS
+          path: dist/*.zip
+
+      - name: Validate AU (auval)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$ART/AU/Krawall.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -strict -v aufx Krwl Mstu
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
